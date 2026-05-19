@@ -268,6 +268,7 @@ exports.createRide = async (req, res) => {
       end_location,
       end_address,
       end_place_name,
+      stopover_note,
       polyline,
       price,
       seats,
@@ -285,6 +286,7 @@ exports.createRide = async (req, res) => {
     const normalizedEndPlaceName = sanitizeText(end_place_name) || sanitizeText(end_location);
     const normalizedStartAddress = sanitizeText(start_address);
     const normalizedEndAddress = sanitizeText(end_address);
+    const normalizedStopoverNote = sanitizeText(stopover_note)?.slice(0, 500) || null;
 
     if (!normalizedStartPlaceName) {
       return res.status(400).json({ error: "Эхлэх цэгийн нэршлээ оруулна уу" });
@@ -310,9 +312,9 @@ exports.createRide = async (req, res) => {
     const result = await pool.query(
       `INSERT INTO rides
        (user_id, vehicle_id, start_lat, start_lng, start_location, start_address, start_place_name, end_lat, end_lng,
-        end_location, end_address, end_place_name, polyline, price, seats_total, seats_taken,
+        end_location, end_address, end_place_name, stopover_note, polyline, price, seats_total, seats_taken,
         ride_date, start_time, days, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,0,$16,$17,$18,'active')
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,0,$17,$18,$19,'active')
        RETURNING *, to_char(ride_date, 'YYYY-MM-DD') AS ride_date`,
       [
         userId,
@@ -327,6 +329,7 @@ exports.createRide = async (req, res) => {
         normalizedEndPlaceName,
         normalizedEndAddress,
         normalizedEndPlaceName,
+        normalizedStopoverNote,
         polyline,
         price,
         seats,
@@ -368,6 +371,7 @@ exports.getRides = async (req, res) => {
          r.end_location,
          r.end_address,
          r.end_place_name,
+         r.stopover_note,
          r.price,
          (r.seats_total - r.seats_taken) AS available_seats,
          v.brand,
@@ -432,6 +436,7 @@ exports.searchRides = async (req, res) => {
          r.end_address,
          r.end_place_name,
          r.polyline,
+         r.stopover_note,
          r.price,
          (r.seats_total - r.seats_taken) AS available_seats,
          v.brand,
@@ -586,6 +591,7 @@ exports.getActiveRide = async (req, res) => {
               r.end_location,
               r.end_address,
               r.end_place_name,
+              r.stopover_note,
               ${rideDateSelect("r")},
               r.start_time,
               v.brand,

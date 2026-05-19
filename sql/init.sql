@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS rides (
   end_location TEXT,
   end_address TEXT,
   end_place_name TEXT,
+  stopover_note TEXT,
   polyline TEXT,
   price INT,
   seats_total INT,
@@ -237,6 +238,7 @@ ALTER TABLE rides ADD COLUMN IF NOT EXISTS start_address TEXT;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS start_place_name TEXT;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS end_address TEXT;
 ALTER TABLE rides ADD COLUMN IF NOT EXISTS end_place_name TEXT;
+ALTER TABLE rides ADD COLUMN IF NOT EXISTS stopover_note TEXT;
 
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS from_user_id INT REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS from_user_name TEXT;
