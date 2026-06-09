@@ -303,6 +303,12 @@ CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_admin_user_id
 CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created_at
   ON admin_audit_logs(created_at);
 
+CREATE INDEX IF NOT EXISTS idx_rides_user_id
+  ON rides(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_rides_created_at
+  ON rides(created_at);
+
 CREATE INDEX IF NOT EXISTS idx_ride_presence_ride_id
   ON ride_presence(ride_id);
 

@@ -12,6 +12,7 @@ router.use(adminAuth);
 router.get("/auth/me", adminAuthController.getMe);
 router.get("/overview", adminController.getOverview);
 router.get("/users", adminController.listUsers);
+router.get("/route-stats", adminController.listRouteStats);
 router.get("/rides", adminController.listRides);
 router.get("/bookings", adminController.listBookings);
 

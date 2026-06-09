@@ -192,6 +192,11 @@ exports.listUsers = async (req, res) => {
          u.last_login_at,
          u.created_at,
          COALESCE((
+           SELECT COUNT(*)::int
+             FROM rides r
+            WHERE r.user_id = u.id
+         ), 0) AS routes_count,
+         COALESCE((
            SELECT BOOL_OR(v.vehicle_verified)
              FROM vehicles v
             WHERE v.user_id = u.id
@@ -223,6 +228,7 @@ exports.listUsers = async (req, res) => {
       is_blocked: Boolean(row.is_blocked),
       verification_status: row.verification_status,
       vehicle_verified: Boolean(row.vehicle_verified),
+      routes_count: numeric(row, "routes_count"),
       last_login_at: row.last_login_at,
       created_at: row.created_at,
     }));
@@ -234,6 +240,124 @@ exports.listUsers = async (req, res) => {
   } catch (err) {
     console.error("admin listUsers error:", err);
     res.status(500).json({ message: "Failed to load users" });
+  }
+};
+
+exports.listRouteStats = async (req, res) => {
+  const page = parsePage(req.query.page);
+  const pageSize = parsePageSize(req.query.page_size);
+  const offset = (page - 1) * pageSize;
+  const search = parseText(req.query.search);
+  const status = parseText(req.query.status);
+  const createdFrom = parseText(req.query.created_from || req.query.date_from);
+  const createdTo = parseText(req.query.created_to || req.query.date_to);
+
+  const rideFilters = [];
+  const userFilters = [];
+  const params = [];
+
+  if (status) {
+    params.push(status.toLowerCase());
+    rideFilters.push(`LOWER(COALESCE(r.status, 'active')) = $${params.length}`);
+  }
+
+  if (createdFrom) {
+    params.push(createdFrom);
+    rideFilters.push(`r.created_at >= $${params.length}::date`);
+  }
+
+  if (createdTo) {
+    params.push(createdTo);
+    rideFilters.push(`r.created_at < ($${params.length}::date + INTERVAL '1 day')`);
+  }
+
+  if (search) {
+    params.push(`%${search}%`);
+    const index = params.length;
+    userFilters.push(
+      `(COALESCE(u.name, '') ILIKE $${index}
+        OR COALESCE(u.phone, '') ILIKE $${index}
+        OR COALESCE(u.email, '') ILIKE $${index})`
+    );
+  }
+
+  const rideWhereClause =
+    rideFilters.length > 0 ? `WHERE ${rideFilters.join(" AND ")}` : "";
+  const userWhereClause =
+    userFilters.length > 0 ? `WHERE ${userFilters.join(" AND ")}` : "";
+
+  try {
+    params.push(pageSize, offset);
+    const limitIndex = params.length - 1;
+    const offsetIndex = params.length;
+
+    const result = await pool.query(
+      `WITH route_counts AS (
+         SELECT
+           r.user_id,
+           COUNT(*)::int AS routes_count,
+           COUNT(*) FILTER (
+             WHERE LOWER(COALESCE(r.status, 'active')) IN ('active', 'pending', 'scheduled', 'full', 'started')
+           )::int AS active_routes_count,
+           COUNT(*) FILTER (
+             WHERE LOWER(COALESCE(r.status, '')) = 'completed'
+           )::int AS completed_routes_count,
+           COUNT(*) FILTER (
+             WHERE LOWER(COALESCE(r.status, '')) IN ('cancelled', 'canceled')
+           )::int AS cancelled_routes_count,
+           MIN(r.created_at) AS first_route_created_at,
+           MAX(r.created_at) AS last_route_created_at
+         FROM rides r
+         ${rideWhereClause}
+         GROUP BY r.user_id
+       )
+       SELECT
+         rc.user_id,
+         u.name,
+         u.phone,
+         u.email,
+         u.role,
+         u.verification_status,
+         COALESCE(u.is_blocked, FALSE) AS is_blocked,
+         rc.routes_count,
+         rc.active_routes_count,
+         rc.completed_routes_count,
+         rc.cancelled_routes_count,
+         rc.first_route_created_at,
+         rc.last_route_created_at,
+         COUNT(*) OVER() AS total_count
+       FROM route_counts rc
+       LEFT JOIN users u ON u.id = rc.user_id
+       ${userWhereClause}
+       ORDER BY rc.routes_count DESC, rc.last_route_created_at DESC NULLS LAST, rc.user_id DESC NULLS LAST
+       LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
+      params
+    );
+
+    const total = numeric(result.rows[0], "total_count");
+    const items = result.rows.map((row) => ({
+      user_id: row.user_id ? Number(row.user_id) : null,
+      name: row.name,
+      phone: row.phone,
+      email: row.email,
+      role: row.role,
+      verification_status: row.verification_status,
+      is_blocked: Boolean(row.is_blocked),
+      routes_count: numeric(row, "routes_count"),
+      active_routes_count: numeric(row, "active_routes_count"),
+      completed_routes_count: numeric(row, "completed_routes_count"),
+      cancelled_routes_count: numeric(row, "cancelled_routes_count"),
+      first_route_created_at: row.first_route_created_at,
+      last_route_created_at: row.last_route_created_at,
+    }));
+
+    res.json({
+      items,
+      pagination: buildPagination(total, page, pageSize),
+    });
+  } catch (err) {
+    console.error("admin listRouteStats error:", err);
+    res.status(500).json({ message: "Failed to load route stats" });
   }
 };
 
