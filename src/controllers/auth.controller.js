@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const pool = require("../db");
 const { sendPasswordResetCodeEmail } = require("../utils/resend");
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PASSWORD_RESET_CODE_TTL_MINUTES = 10;
 
 function resolveTrustLevel(user) {
@@ -244,40 +245,47 @@ exports.login = async (req, res) => {
 };
 
 exports.requestPasswordReset = async (req, res) => {
+  const email = String(req.body?.email || req.body?.mail || "").trim().toLowerCase();
   const phone = String(req.body?.phone || "").trim();
 
-  if (!phone) {
-    return res.status(400).json({ message: "Phone is required" });
+  if (!email && !phone) {
+    return res.status(400).json({ message: "Email or phone is required" });
   }
 
-  if (!/^[0-9]{8}$/.test(phone)) {
+  if (email && !EMAIL_REGEX.test(email)) {
+    return res.status(400).json({ message: "Invalid email address" });
+  }
+
+  if (!email && !/^[0-9]{8}$/.test(phone)) {
     return res.status(400).json({ message: "Invalid phone number" });
   }
 
   try {
+    const lookupColumn = email ? "LOWER(email) = LOWER($1)" : "phone = $1";
+    const lookupValue = email || phone;
     const { rows } = await pool.query(
       `
       SELECT id, email, COALESCE(email_verified, FALSE) AS email_verified, COALESCE(is_blocked, FALSE) AS is_blocked
         FROM users
-       WHERE phone = $1
+       WHERE ${lookupColumn}
        LIMIT 1
       `,
-      [phone]
+      [lookupValue]
     );
 
     const user = rows[0];
     if (!user || user.is_blocked) {
-      return res.json({ success: true });
+      return res.json({ success: true, masked_email: email ? maskEmail(email) : undefined });
     }
 
-    const email = String(user.email || "").trim().toLowerCase();
-    if (!email || !user.email_verified) {
+    const verifiedEmail = String(user.email || "").trim().toLowerCase();
+    if (!verifiedEmail || !user.email_verified) {
       return res.status(400).json({ message: "Verified email is required to reset password" });
     }
 
     const code = generateResetCode();
     const expiresAt = new Date(Date.now() + PASSWORD_RESET_CODE_TTL_MINUTES * 60 * 1000);
-    const codeHash = hashPasswordResetCode(user.id, email, code);
+    const codeHash = hashPasswordResetCode(user.id, verifiedEmail, code);
 
     await pool.query("DELETE FROM password_reset_codes WHERE user_id = $1", [user.id]);
     await pool.query(
@@ -285,16 +293,16 @@ exports.requestPasswordReset = async (req, res) => {
       INSERT INTO password_reset_codes (user_id, email, code_hash, expires_at)
       VALUES ($1, $2, $3, $4)
       `,
-      [user.id, email, codeHash, expiresAt]
+      [user.id, verifiedEmail, codeHash, expiresAt]
     );
 
     await sendPasswordResetCodeEmail({
-      to: email,
+      to: verifiedEmail,
       code,
       expiresInMinutes: PASSWORD_RESET_CODE_TTL_MINUTES,
     });
 
-    res.json({ success: true, masked_email: maskEmail(email) });
+    res.json({ success: true, masked_email: maskEmail(verifiedEmail) });
   } catch (err) {
     console.error("requestPasswordReset error:", err);
     res.status(500).json({ message: "Failed to send password reset code" });
@@ -302,6 +310,7 @@ exports.requestPasswordReset = async (req, res) => {
 };
 
 exports.confirmPasswordReset = async (req, res) => {
+  const email = String(req.body?.email || req.body?.mail || "").trim().toLowerCase();
   const phone = String(req.body?.phone || "").trim();
   const code = String(req.body?.code || "").trim();
   const password = String(req.body?.password || "").trim();
@@ -309,11 +318,15 @@ exports.confirmPasswordReset = async (req, res) => {
     req.body?.confirmPassword || req.body?.confirm_password || req.body?.password_confirmation || ""
   ).trim();
 
-  if (!phone || !code || !password || !confirmPassword) {
-    return res.status(400).json({ message: "Phone, code and password are required" });
+  if ((!email && !phone) || !code || !password || !confirmPassword) {
+    return res.status(400).json({ message: "Email or phone, code and password are required" });
   }
 
-  if (!/^[0-9]{8}$/.test(phone)) {
+  if (email && !EMAIL_REGEX.test(email)) {
+    return res.status(400).json({ message: "Invalid email address" });
+  }
+
+  if (!email && !/^[0-9]{8}$/.test(phone)) {
     return res.status(400).json({ message: "Invalid phone number" });
   }
 
@@ -334,19 +347,21 @@ exports.confirmPasswordReset = async (req, res) => {
   try {
     await client.query("BEGIN");
 
+    const lookupColumn = email ? "LOWER(u.email) = LOWER($1)" : "u.phone = $1";
+    const lookupValue = email || phone;
     const { rows } = await client.query(
       `
       SELECT u.id, u.email, u.password_hash, prc.code_hash, prc.expires_at
         FROM users u
         JOIN password_reset_codes prc ON prc.user_id = u.id
-       WHERE u.phone = $1
+       WHERE ${lookupColumn}
          AND LOWER(prc.email) = LOWER(COALESCE(u.email, ''))
          AND COALESCE(u.email_verified, FALSE) = TRUE
          AND prc.consumed_at IS NULL
        ORDER BY prc.created_at DESC
-       LIMIT 1
+      LIMIT 1
       `,
-      [phone]
+      [lookupValue]
     );
 
     const reset = rows[0];
