@@ -348,6 +348,33 @@ exports.bookSeat = async (req, res) => {
     return res.status(400).json({ error: "Invalid seats" });
   }
 
+  let user;
+  try {
+    const userResult = await pool.query(
+      `SELECT email, COALESCE(email_verified, FALSE) AS email_verified
+       FROM users
+       WHERE id = $1
+       LIMIT 1`,
+      [userId]
+    );
+    user = userResult.rows[0];
+  } catch (err) {
+    console.error("booking email verification check error:", err.message);
+    return res.status(500).json({ error: "Failed to check email verification" });
+  }
+
+  if (!user) {
+    return res.status(404).json({ error: "User not found" });
+  }
+
+  if (!user.email || !user.email_verified) {
+    return res.status(403).json({
+      error: "Суудал захиалахын өмнө и-мэйл хаягаа баталгаажуулна уу.",
+      code: "EMAIL_VERIFICATION_REQUIRED",
+      requires_email_verification: true,
+    });
+  }
+
   const client = await pool.connect();
 
   try {

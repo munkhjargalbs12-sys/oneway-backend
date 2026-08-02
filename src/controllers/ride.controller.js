@@ -67,6 +67,27 @@ exports.createRide = async (req, res) => {
   try {
     const userId = req.user.id;
 
+    const userResult = await pool.query(
+      `SELECT email, COALESCE(email_verified, FALSE) AS email_verified
+       FROM users
+       WHERE id = $1
+       LIMIT 1`,
+      [userId]
+    );
+    const user = userResult.rows[0];
+
+    if (!user) {
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    if (!user.email || !user.email_verified) {
+      return res.status(403).json({
+        error: "Чиглэл үүсгэхийн өмнө и-мэйл хаягаа баталгаажуулна уу.",
+        code: "EMAIL_VERIFICATION_REQUIRED",
+        requires_email_verification: true,
+      });
+    }
+
     const {
       start,
       end,
