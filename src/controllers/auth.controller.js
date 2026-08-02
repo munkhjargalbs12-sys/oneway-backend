@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const pool = require("../db");
 const { sendPasswordResetCodeEmail } = require("../utils/resend");
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PASSWORD_RESET_CODE_TTL_MINUTES = 10;
 
 function resolveTrustLevel(user) {
@@ -244,14 +245,14 @@ exports.login = async (req, res) => {
 };
 
 exports.requestPasswordReset = async (req, res) => {
-  const phone = String(req.body?.phone || "").trim();
+  const email = String(req.body?.email || req.body?.mail || "").trim().toLowerCase();
 
-  if (!phone) {
-    return res.status(400).json({ message: "Phone is required" });
+  if (!email) {
+    return res.status(400).json({ message: "Email is required" });
   }
 
-  if (!/^[0-9]{8}$/.test(phone)) {
-    return res.status(400).json({ message: "Invalid phone number" });
+  if (!EMAIL_REGEX.test(email)) {
+    return res.status(400).json({ message: "Invalid email address" });
   }
 
   try {
@@ -259,20 +260,19 @@ exports.requestPasswordReset = async (req, res) => {
       `
       SELECT id, email, COALESCE(email_verified, FALSE) AS email_verified, COALESCE(is_blocked, FALSE) AS is_blocked
         FROM users
-       WHERE phone = $1
+       WHERE LOWER(email) = LOWER($1)
        LIMIT 1
       `,
-      [phone]
+      [email]
     );
 
     const user = rows[0];
     if (!user || user.is_blocked) {
-      return res.json({ success: true });
+      return res.json({ success: true, masked_email: maskEmail(email) });
     }
 
-    const email = String(user.email || "").trim().toLowerCase();
-    if (!email || !user.email_verified) {
-      return res.status(400).json({ message: "Verified email is required to reset password" });
+    if (!user.email_verified) {
+      return res.json({ success: true, masked_email: maskEmail(email) });
     }
 
     const code = generateResetCode();
@@ -302,19 +302,19 @@ exports.requestPasswordReset = async (req, res) => {
 };
 
 exports.confirmPasswordReset = async (req, res) => {
-  const phone = String(req.body?.phone || "").trim();
+  const email = String(req.body?.email || req.body?.mail || "").trim().toLowerCase();
   const code = String(req.body?.code || "").trim();
   const password = String(req.body?.password || "").trim();
   const confirmPassword = String(
     req.body?.confirmPassword || req.body?.confirm_password || req.body?.password_confirmation || ""
   ).trim();
 
-  if (!phone || !code || !password || !confirmPassword) {
-    return res.status(400).json({ message: "Phone, code and password are required" });
+  if (!email || !code || !password || !confirmPassword) {
+    return res.status(400).json({ message: "Email, code and password are required" });
   }
 
-  if (!/^[0-9]{8}$/.test(phone)) {
-    return res.status(400).json({ message: "Invalid phone number" });
+  if (!EMAIL_REGEX.test(email)) {
+    return res.status(400).json({ message: "Invalid email address" });
   }
 
   if (!/^[0-9]{6}$/.test(code)) {
@@ -339,14 +339,14 @@ exports.confirmPasswordReset = async (req, res) => {
       SELECT u.id, u.email, u.password_hash, prc.code_hash, prc.expires_at
         FROM users u
         JOIN password_reset_codes prc ON prc.user_id = u.id
-       WHERE u.phone = $1
+       WHERE LOWER(u.email) = LOWER($1)
          AND LOWER(prc.email) = LOWER(COALESCE(u.email, ''))
          AND COALESCE(u.email_verified, FALSE) = TRUE
          AND prc.consumed_at IS NULL
        ORDER BY prc.created_at DESC
-       LIMIT 1
+      LIMIT 1
       `,
-      [phone]
+      [email]
     );
 
     const reset = rows[0];
